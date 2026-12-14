@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from enum import Enum, IntEnum, StrEnum
-from typing import Annotated, Any, Literal, NotRequired, Optional, Required, TypedDict
+from functools import partial
+import json
+from typing import Annotated, Any, Literal, NotRequired, Optional, Required, Tuple, TypedDict
 import unittest
 
 from simplemcp.exceptions import ToolRegistrationError
@@ -19,6 +21,11 @@ class Color(StrEnum):
 class Priority(IntEnum):
     LOW = 1
     HIGH = 2
+
+
+class PlainColor(Enum):
+    RED = "red"
+    BLUE = "blue"
 
 
 class MixedEnum(Enum):
@@ -47,6 +54,19 @@ class Address:
 class RecursiveNode:
     value: int
     child: RecursiveNode | None = None
+
+
+@dataclass
+class WithInitVar:
+    value: int
+    token: InitVar[str]
+    optional_flag: InitVar[bool] = False
+
+
+class CallableAdder:
+    def __call__(self, left: int, right: int = 1) -> int:
+        """Add two integers."""
+        return left + right
 
 
 type UserId = int | str
@@ -114,6 +134,19 @@ class TestSchema(unittest.TestCase):
             },
         )
 
+    def test_empty_tuple_and_bare_typing_tuple_schemas(self) -> None:
+        cases = [
+            (tuple[()], {"type": "array", "maxItems": 0}),
+            (Tuple[()], {"type": "array", "maxItems": 0}),
+            (Tuple, {"type": "array"}),
+        ]
+
+        for annotation, expected in cases:
+            with self.subTest(annotation=annotation):
+                schema = type_to_schema(annotation)
+
+                self.assertEqual(schema, expected)
+
     def test_dict_schema_with_value_type(self) -> None:
         annotation = dict[str, float]
 
@@ -147,6 +180,8 @@ class TestSchema(unittest.TestCase):
         cases = [
             (Literal["a", "b"], {"type": "string", "enum": ["a", "b"]}),
             (Literal[1, True], {"enum": [1, True]}),
+            (Literal[PlainColor.RED, PlainColor.BLUE], {"type": "string", "enum": ["red", "blue"]}),
+            (Literal[b"raw"], {}),
         ]
 
         for annotation, expected in cases:
@@ -154,6 +189,7 @@ class TestSchema(unittest.TestCase):
                 schema = type_to_schema(annotation)
 
                 self.assertEqual(schema, expected)
+                json.dumps(schema, allow_nan=False)
 
     def test_enum_schemas(self) -> None:
         cases = [
@@ -241,6 +277,44 @@ class TestSchema(unittest.TestCase):
             schema["properties"]["child"],
             {"anyOf": [{"type": "object"}, {"type": "null"}], "default": None},
         )
+
+    def test_dataclass_includes_initvar_parameters(self) -> None:
+        annotation = WithInitVar
+
+        schema = type_to_schema(annotation)
+
+        self.assertEqual(
+            schema,
+            {
+                "type": "object",
+                "properties": {
+                    "value": {"type": "integer"},
+                    "token": {"type": "string"},
+                    "optional_flag": {"type": "boolean", "default": False},
+                },
+                "required": ["value", "token"],
+            },
+        )
+
+    def test_build_input_schema_omits_non_finite_float_default(self) -> None:
+        def fn(limit: float = float("inf")) -> float:
+            return limit
+
+        schema = build_input_schema(fn)
+
+        self.assertNotIn("default", schema["properties"]["limit"])
+        json.dumps(schema, allow_nan=False)
+
+    def test_build_input_schema_resolves_callable_instance_and_partial(self) -> None:
+        adder = CallableAdder()
+        bound = partial(adder, left=10)
+
+        instance_schema = build_input_schema(adder)
+        partial_schema = build_input_schema(bound)
+
+        self.assertEqual(instance_schema["properties"]["left"], {"type": "integer"})
+        self.assertEqual(instance_schema["required"], ["left"])
+        self.assertEqual(partial_schema["properties"]["right"], {"type": "integer", "default": 1})
 
     def test_parse_docstring_extracts_summary_and_multiline_args(self) -> None:
         doc = """Compute something useful.

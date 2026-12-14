@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import unittest
+from unittest import mock
 
 from simplemcp.transport import StdioTransport
 
@@ -32,6 +33,26 @@ class TestStdioTransport(unittest.TestCase):
         transport.write_message('{"jsonrpc":"2.0","id":1,"result":{}}')
 
         self.assertEqual(out_buf.getvalue(), '{"jsonrpc":"2.0","id":1,"result":{}}\n')
+
+    def test_default_streams_reconfigure_non_utf8_to_utf8(self) -> None:
+        fake_in = io.TextIOWrapper(io.BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'), encoding="ascii")
+        fake_out = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+
+        with mock.patch("sys.stdin", fake_in), mock.patch("sys.stdout", fake_out):
+            transport = StdioTransport()
+            transport.write_message('{"text":"Привет"}')
+
+        self.assertEqual(fake_in.encoding.lower(), "utf-8")
+        self.assertEqual(fake_out.encoding.lower(), "utf-8")
+
+    def test_explicit_streams_are_not_reconfigured(self) -> None:
+        explicit_in = io.TextIOWrapper(io.BytesIO(b""), encoding="ascii")
+        explicit_out = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+
+        StdioTransport(input_stream=explicit_in, output_stream=explicit_out)
+
+        self.assertEqual(explicit_in.encoding.lower(), "ascii")
+        self.assertEqual(explicit_out.encoding.lower(), "ascii")
 
 
 if __name__ == "__main__":

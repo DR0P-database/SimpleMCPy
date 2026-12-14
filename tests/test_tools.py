@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import IntEnum, StrEnum
+from enum import Enum, IntEnum, StrEnum
+from functools import partial
 import json
 from typing import Annotated, Literal, TypedDict
 import unittest
@@ -21,6 +22,21 @@ class Mode(StrEnum):
 class Level(IntEnum):
     ONE = 1
     TWO = 2
+
+
+class PlainIntEnum(Enum):
+    ON = 1
+    OFF = 0
+
+
+class BoolEnum(Enum):
+    YES = True
+    NO = False
+
+
+class AsyncCallable:
+    async def __call__(self, x: int) -> int:
+        return x
 
 
 class Payload(TypedDict):
@@ -80,6 +96,26 @@ class TestTools(unittest.TestCase):
 
         with self.assertRaises(ToolRegistrationError):
             registry.register(async_foo)
+
+    def test_register_async_generator_and_async_callable_raise_error(self) -> None:
+        registry = ToolRegistry()
+
+        async def async_gen():
+            yield 1
+
+        async def async_base(a: int, b: int) -> int:
+            return a + b
+
+        cases = [
+            ("agen", async_gen),
+            ("acall", AsyncCallable()),
+            ("apartial", partial(async_base, 1)),
+        ]
+
+        for name, target in cases:
+            with self.subTest(name=name):
+                with self.assertRaises(ToolRegistrationError):
+                    registry.register(target, name=name)
 
     def test_call_coerces_top_level_arguments_shallowly(self) -> None:
         registry = ToolRegistry()
@@ -155,6 +191,73 @@ class TestTools(unittest.TestCase):
 
         self.assertFalse(result["isError"])
         self.assertEqual(result["content"], [{"type": "text", "text": "str"}])
+
+    def test_call_prefers_exact_int_in_float_or_int_union(self) -> None:
+        registry = ToolRegistry()
+        big_int = 9007199254740993
+
+        def echo(value: float | int) -> dict[str, object]:
+            return {"type": type(value).__name__, "value": value}
+
+        registry.register(echo)
+
+        result = registry.call("echo", {"value": big_int})
+
+        self.assertFalse(result["isError"])
+        self.assertEqual(
+            json.loads(result["content"][0]["text"]),
+            {"type": "int", "value": big_int},
+        )
+
+    def test_call_float_overflow_raises_invalid_params(self) -> None:
+        registry = ToolRegistry()
+
+        def take_float(x: float) -> float:
+            return x
+
+        registry.register(take_float)
+
+        with self.assertRaises(JSONRPCError) as ctx:
+            registry.call("take_float", {"x": 10**400})
+
+        self.assertEqual(ctx.exception.code, INVALID_PARAMS)
+
+    def test_call_matches_enum_literal_from_wire_value(self) -> None:
+        registry = ToolRegistry()
+
+        def pick(mode: Literal[Mode.FAST]) -> dict[str, object]:
+            return {"is_enum": isinstance(mode, Mode), "value": mode.value}
+
+        registry.register(pick)
+
+        result = registry.call("pick", {"mode": "fast"})
+
+        self.assertFalse(result["isError"])
+        self.assertEqual(
+            json.loads(result["content"][0]["text"]),
+            {"is_enum": True, "value": "fast"},
+        )
+
+    def test_call_rejects_bool_for_plain_int_enum_but_allows_bool_enum(self) -> None:
+        registry = ToolRegistry()
+
+        def f_plain(state: PlainIntEnum) -> int:
+            return state.value
+
+        def f_bool_enum(flag: BoolEnum) -> bool:
+            return flag.value
+
+        registry.register(f_plain)
+        registry.register(f_bool_enum)
+
+        with self.assertRaises(JSONRPCError) as ctx:
+            registry.call("f_plain", {"state": True})
+
+        res = registry.call("f_bool_enum", {"flag": True})
+
+        self.assertEqual(ctx.exception.code, INVALID_PARAMS)
+        self.assertFalse(res["isError"])
+        self.assertEqual(res["content"], [{"type": "text", "text": "true"}])
 
     def test_call_rejects_bool_for_int_literal_and_intenum(self) -> None:
         registry = ToolRegistry()
@@ -255,6 +358,36 @@ class TestTools(unittest.TestCase):
 
         self.assertTrue(result["isError"])
         self.assertIn("ZeroDivisionError", result["content"][0]["text"])
+
+    def test_call_formatting_failure_returns_is_error_true_without_rerun(self) -> None:
+        registry = ToolRegistry()
+        invocations = 0
+
+        def bad_result() -> dict[object, int]:
+            nonlocal invocations
+            invocations += 1
+            return {("k",): 1}
+
+        registry.register(bad_result)
+
+        result = registry.call("bad_result", {})
+
+        self.assertEqual(invocations, 1)
+        self.assertTrue(result["isError"])
+        self.assertIn("TypeError", result["content"][0]["text"])
+
+    def test_call_non_finite_float_result_returns_is_error_true(self) -> None:
+        registry = ToolRegistry()
+
+        def return_inf() -> float:
+            return float("inf")
+
+        registry.register(return_inf)
+
+        result = registry.call("return_inf", {})
+
+        self.assertTrue(result["isError"])
+        self.assertIn("ValueError", result["content"][0]["text"])
 
     def test_format_tool_result_none_returns_empty_list(self) -> None:
         value = None

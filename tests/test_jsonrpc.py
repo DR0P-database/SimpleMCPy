@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest import mock
 
 from simplemcp.exceptions import JSONRPCError
 from simplemcp.jsonrpc import (
@@ -49,6 +50,25 @@ class TestJSONRPC(unittest.TestCase):
 
         with self.assertRaises(JSONRPCError) as ctx:
             parse_message(raw)
+
+        self.assertEqual(ctx.exception.code, PARSE_ERROR)
+        self.assertIsNone(ctx.exception.request_id)
+
+    def test_parse_oversized_integer_raises_parse_error(self) -> None:
+        raw = '{"jsonrpc":"2.0","id":' + ("9" * 5000) + ',"method":"ping"}'
+
+        with self.assertRaises(JSONRPCError) as ctx:
+            parse_message(raw)
+
+        self.assertEqual(ctx.exception.code, PARSE_ERROR)
+        self.assertIsNone(ctx.exception.request_id)
+
+    def test_parse_deeply_nested_json_raises_parse_error(self) -> None:
+        raw = '{"jsonrpc":"2.0","id":1,"method":"ping"}'
+
+        with mock.patch("simplemcp.jsonrpc.json.loads", side_effect=RecursionError("max depth")):
+            with self.assertRaises(JSONRPCError) as ctx:
+                parse_message(raw)
 
         self.assertEqual(ctx.exception.code, PARSE_ERROR)
         self.assertIsNone(ctx.exception.request_id)
@@ -123,6 +143,16 @@ class TestJSONRPC(unittest.TestCase):
 
         self.assertNotIn("\n", raw)
         self.assertEqual(json.loads(raw), payload)
+
+    def test_serialize_message_rejects_non_finite_floats(self) -> None:
+        cases = [float("nan"), float("inf"), float("-inf")]
+
+        for value in cases:
+            with self.subTest(value=value):
+                payload = make_result(1, {"value": value})
+
+                with self.assertRaises(ValueError):
+                    serialize_message(payload)
 
     def test_make_error_omits_data_when_none(self) -> None:
         request_id = 1

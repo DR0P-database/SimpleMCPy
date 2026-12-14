@@ -118,6 +118,50 @@ class TestStdioE2E(unittest.TestCase):
         self.assertEqual(stats, {"count": 4, "total": 10, "average": 2.5})
         self.assertIn("Computing stats for RangeInput", proc.stderr)
 
+    def test_calculator_range_stats_negative_step_inclusive_and_large_range(self) -> None:
+        messages = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "range_stats",
+                    "arguments": {
+                        "bounds": {"start": 4, "end": 1, "step": -1},
+                        "mode": "inclusive",
+                    },
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "range_stats",
+                    "arguments": {
+                        "bounds": {"start": 1, "end": 1000000000, "step": 1},
+                        "mode": "inclusive",
+                    },
+                },
+            },
+        ]
+
+        proc, responses = _run_calculator(messages)
+
+        self.assertEqual(proc.returncode, 0, msg=f"stderr: {proc.stderr}")
+        self.assertFalse(responses[1]["result"]["isError"])
+        self.assertEqual(
+            json.loads(responses[1]["result"]["content"][0]["text"]),
+            {"count": 4, "total": 10, "average": 2.5},
+        )
+        self.assertFalse(responses[2]["result"]["isError"])
+        self.assertEqual(
+            json.loads(responses[2]["result"]["content"][0]["text"]),
+            {"count": 1000000000, "total": 500000000500000000, "average": 500000000.5},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

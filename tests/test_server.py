@@ -9,6 +9,7 @@ import unittest
 
 from simplemcp import DEFAULT_PROTOCOL_VERSION, SimpleMCP, StdioTransport
 from simplemcp.jsonrpc import (
+    INTERNAL_ERROR,
     INVALID_PARAMS,
     METHOD_NOT_FOUND,
     PARSE_ERROR,
@@ -108,16 +109,46 @@ class TestSimpleMCPServer(unittest.TestCase):
 
     def test_initialize_falls_back_to_default_protocol_version(self) -> None:
         mcp = self._make_server()
-        request = {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {"protocolVersion": "1999-01-01"},
-        }
+        cases = ["1999-01-01", "2025-03-26"]
 
-        responses, _ = _send_lines(mcp, [request])
+        for requested in cases:
+            with self.subTest(requested=requested):
+                request = {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {"protocolVersion": requested},
+                }
 
-        self.assertEqual(responses[0]["result"]["protocolVersion"], DEFAULT_PROTOCOL_VERSION)
+                responses, _ = _send_lines(mcp, [request])
+
+                self.assertEqual(responses[0]["result"]["protocolVersion"], DEFAULT_PROTOCOL_VERSION)
+
+    def test_run_resets_session_state_between_transports(self) -> None:
+        mcp = self._make_server()
+        _send_lines(
+            mcp,
+            [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}}],
+        )
+
+        responses, _ = _send_lines(
+            mcp,
+            [{"jsonrpc": "2.0", "id": 2, "method": "tools/list"}],
+        )
+
+        self.assertEqual(responses[0]["error"]["code"], SERVER_NOT_INITIALIZED)
+
+    def test_unserializable_dispatch_result_returns_internal_error(self) -> None:
+        mcp = self._make_server()
+        mcp._tools.list_tools = lambda: [{"name": "broken", "inputSchema": {"bad": object()}}]
+        messages = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        ]
+
+        responses, _ = _send_lines(mcp, messages)
+
+        self.assertEqual(responses[1]["error"]["code"], INTERNAL_ERROR)
 
     def test_notifications_produce_no_response(self) -> None:
         mcp = self._make_server()
