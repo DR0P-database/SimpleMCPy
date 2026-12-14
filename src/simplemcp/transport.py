@@ -1,0 +1,45 @@
+"""Synchronous stdio transport for newline-delimited JSON-RPC 2.0 messages."""
+
+from __future__ import annotations
+
+import sys
+from typing import Protocol, TextIO
+
+
+class Transport(Protocol):
+    """Minimal synchronous line-oriented message transport."""
+
+    def read_message(self) -> str | None:
+        """Read the next JSON-RPC message line, or return None on EOF."""
+        ...
+
+    def write_message(self, data: str) -> None:
+        """Write a single-line JSON-RPC message and flush."""
+        ...
+
+
+class StdioTransport:
+    """Newline-delimited JSON-RPC transport over standard input/output streams."""
+
+    def __init__(
+        self,
+        input_stream: TextIO | None = None,
+        output_stream: TextIO | None = None,
+    ) -> None:
+        self._input = input_stream if input_stream is not None else sys.stdin
+        self._output = output_stream if output_stream is not None else sys.stdout
+
+    def read_message(self) -> str | None:
+        """Read the next non-empty line from input stream; returns None on EOF."""
+        while True:
+            line = self._input.readline()
+            if line == "":
+                return None
+            stripped = line.strip()
+            if stripped:
+                return stripped
+
+    def write_message(self, data: str) -> None:
+        """Write a single JSON line to output stream and flush immediately."""
+        self._output.write(data + "\n")
+        self._output.flush()
