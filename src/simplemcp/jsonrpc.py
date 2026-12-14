@@ -54,6 +54,12 @@ def parse_message(raw: str) -> JSONRPCRequest | JSONRPCNotification:
             f"Parse error: {exc.msg}",
             request_id=None,
         ) from exc
+    except (ValueError, RecursionError) as exc:
+        raise JSONRPCError(
+            PARSE_ERROR,
+            f"Parse error: {exc}",
+            request_id=None,
+        ) from exc
 
     if not isinstance(payload, dict):
         raise JSONRPCError(
@@ -134,4 +140,9 @@ def make_error(
 
 def serialize_message(message: dict[str, Any]) -> str:
     """Serialize a JSON-RPC message to a compact single-line JSON string."""
-    return json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(
+        message,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    )

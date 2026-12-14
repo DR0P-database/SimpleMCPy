@@ -15,6 +15,7 @@ from collections.abc import (
 )
 import dataclasses
 from enum import Enum
+import functools
 import inspect
 import json
 import re
@@ -67,10 +68,33 @@ _ARGS_HEADERS = frozenset({"args", "arguments", "parameters", "params"})
 _PARAM_LINE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^)]*\))?\s*:\s*(.*)$")
 
 
+def unwrap_callable_target(obj: Any) -> Any:
+    """Unwrap functools.partial, callable instances, and non-data classes to their implementation."""
+    target = obj
+    while isinstance(target, functools.partial):
+        target = target.func
+    if (
+        not isinstance(target, type)
+        and not inspect.isroutine(target)
+        and callable(target)
+    ):
+        call_method = getattr(type(target), "__call__", None)
+        if call_method is not None:
+            return call_method
+    if (
+        isinstance(target, type)
+        and not is_typeddict(target)
+        and not dataclasses.is_dataclass(target)
+    ):
+        return target.__init__
+    return target
+
+
 def get_resolved_type_hints(obj: Any) -> dict[str, Any]:
     """Safely resolve type hints including Annotated metadata."""
+    target = unwrap_callable_target(obj)
     try:
-        return get_type_hints(obj, include_extras=True)
+        return get_type_hints(target, include_extras=True)
     except Exception:
         return {}
 
@@ -108,7 +132,7 @@ def _json_default_value(value: Any) -> tuple[bool, Any]:
     elif dataclasses.is_dataclass(value) and not isinstance(value, type):
         value = dataclasses.asdict(value)
     try:
-        json.dumps(value)
+        json.dumps(value, allow_nan=False)
     except (TypeError, ValueError):
         return False, None
     return True, value
@@ -182,7 +206,7 @@ def type_to_schema(
         return {"type": "string"}
 
     # Bare container classes
-    if annotation in (list, tuple):
+    if annotation in (list, tuple) or annotation is typing.Tuple:
         return {"type": "array"}
     if annotation in (set, frozenset):
         return {"type": "array", "uniqueItems": True}
@@ -202,17 +226,25 @@ def type_to_schema(
 
     # Literal[...]
     if origin is Literal:
-        return _common_enum_schema(list(args))
+        values = [v.value if isinstance(v, Enum) else v for v in args]
+        try:
+            json.dumps(values, allow_nan=False)
+        except (TypeError, ValueError):
+            return {}
+        return _common_enum_schema(values)
 
     # Enum / StrEnum / IntEnum
     if isinstance(annotation, type) and issubclass(annotation, Enum):
-        return _common_enum_schema([member.value for member in annotation])
+        values = [member.value for member in annotation]
+        try:
+            json.dumps(values, allow_nan=False)
+        except (TypeError, ValueError):
+            return {}
+        return _common_enum_schema(values)
 
     # Parameterized tuple
     if origin is tuple:
-        if not args:
-            return {"type": "array"}
-        if args == ((),):
+        if not args or args == ((),):
             return {"type": "array", "maxItems": 0}
         if len(args) == 2 and args[1] is Ellipsis:
             item_schema = type_to_schema(args[0], _seen=_seen)
@@ -280,23 +312,37 @@ def type_to_schema(
             return {"type": "object"}
         next_seen = _seen | {annotation}
         hints = get_resolved_type_hints(annotation)
+        dc_fields = getattr(annotation, "__dataclass_fields__", {})
         properties = {}
         required = []
-        for field in dataclasses.fields(annotation):
-            if not field.init:
+        for param_name, param in inspect.signature(annotation).parameters.items():
+            if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
                 continue
-            field_type = hints.get(field.name, field.type)
-            field_schema = dict(type_to_schema(field_type, _seen=next_seen))
-            if (
-                field.default is dataclasses.MISSING
-                and field.default_factory is dataclasses.MISSING
-            ):
-                required.append(field.name)
-            elif field.default is not dataclasses.MISSING:
-                ok, default_val = _json_default_value(field.default)
+            dc_field = dc_fields.get(param_name)
+            raw_type = hints.get(
+                param_name,
+                dc_field.type if dc_field is not None else param.annotation,
+            )
+            if isinstance(raw_type, dataclasses.InitVar):
+                raw_type = raw_type.type
+            field_schema = dict(type_to_schema(raw_type, _seen=next_seen))
+            if dc_field is not None:
+                if (
+                    dc_field.default is dataclasses.MISSING
+                    and dc_field.default_factory is dataclasses.MISSING
+                ):
+                    required.append(param_name)
+                elif dc_field.default is not dataclasses.MISSING:
+                    ok, default_val = _json_default_value(dc_field.default)
+                    if ok:
+                        field_schema["default"] = default_val
+            elif param.default is inspect.Parameter.empty:
+                required.append(param_name)
+            else:
+                ok, default_val = _json_default_value(param.default)
                 if ok:
                     field_schema["default"] = default_val
-            properties[field.name] = field_schema
+            properties[param_name] = field_schema
         schema = {"type": "object", "properties": properties}
         if required:
             schema["required"] = required
@@ -361,14 +407,15 @@ def build_input_schema(fn: Callable[..., Any]) -> dict[str, Any]:
     required: list[str] = []
     accepts_kwargs = False
 
+    tool_label = getattr(fn, "__name__", repr(fn))
     for name, param in signature.parameters.items():
         if param.kind is inspect.Parameter.POSITIONAL_ONLY:
             raise ToolRegistrationError(
-                f"Tool '{fn.__name__}': positional-only parameter '{name}' is not supported by MCP"
+                f"Tool '{tool_label}': positional-only parameter '{name}' is not supported by MCP"
             )
         if param.kind is inspect.Parameter.VAR_POSITIONAL:
             raise ToolRegistrationError(
-                f"Tool '{fn.__name__}': variadic '*{name}' is not supported by MCP"
+                f"Tool '{tool_label}': variadic '*{name}' is not supported by MCP"
             )
         if param.kind is inspect.Parameter.VAR_KEYWORD:
             accepts_kwargs = True

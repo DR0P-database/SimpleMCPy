@@ -38,7 +38,12 @@ from .exceptions import (
     ToolValidationError,
 )
 from .jsonrpc import INVALID_PARAMS
-from .schema import build_input_schema, get_resolved_type_hints, parse_docstring
+from .schema import (
+    build_input_schema,
+    get_resolved_type_hints,
+    parse_docstring,
+    unwrap_callable_target,
+)
 
 _SEQUENCE_ORIGINS = (list, Sequence, MutableSequence, Collection, Iterable)
 _SET_ORIGINS = (set, AbstractSet, MutableSet)
@@ -76,6 +81,7 @@ def coerce_argument(
     param_name: str,
     *,
     allow_str_cast: bool = True,
+    allow_numeric_widening: bool = True,
 ) -> Any:
     """Validate and minimally coerce a top-level tool argument without recursing into nested structures."""
     target = _unwrap_annotation(annotation)
@@ -95,16 +101,42 @@ def coerce_argument(
     if origin in (Union, types.UnionType):
         if value is None and any(a is types.NoneType or a is None for a in args):
             return None
-        # First pass: exact / non-string-coercing match to avoid turning "42" into int for int | str
+        # Pass 1: exact type match (no string cast, no int -> float widening)
         for variant in args:
             try:
-                return coerce_argument(value, variant, param_name, allow_str_cast=False)
+                return coerce_argument(
+                    value,
+                    variant,
+                    param_name,
+                    allow_str_cast=False,
+                    allow_numeric_widening=False,
+                )
             except ToolValidationError:
                 continue
+        # Pass 2: allow numeric widening (int -> float) without string cast
+        if allow_numeric_widening:
+            for variant in args:
+                try:
+                    return coerce_argument(
+                        value,
+                        variant,
+                        param_name,
+                        allow_str_cast=False,
+                        allow_numeric_widening=True,
+                    )
+                except ToolValidationError:
+                    continue
+        # Pass 3: allow string cast
         if allow_str_cast:
             for variant in args:
                 try:
-                    return coerce_argument(value, variant, param_name, allow_str_cast=True)
+                    return coerce_argument(
+                        value,
+                        variant,
+                        param_name,
+                        allow_str_cast=True,
+                        allow_numeric_widening=allow_numeric_widening,
+                    )
                 except ToolValidationError:
                     continue
         raise ToolValidationError(
@@ -139,8 +171,20 @@ def coerce_argument(
 
     # float
     if target is float:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return float(value)
+        if isinstance(value, float):
+            if math.isfinite(value):
+                return value
+            raise ToolValidationError(f"Argument '{param_name}' must be a finite number")
+        if allow_numeric_widening and isinstance(value, int) and not isinstance(value, bool):
+            try:
+                converted = float(value)
+            except OverflowError as exc:
+                raise ToolValidationError(
+                    f"Argument '{param_name}' overflows float range"
+                ) from exc
+            if math.isfinite(converted):
+                return converted
+            raise ToolValidationError(f"Argument '{param_name}' must be a finite number")
         if allow_str_cast and isinstance(value, str):
             stripped = value.strip()
             if stripped:
@@ -165,7 +209,12 @@ def coerce_argument(
     # Literal[...]
     if origin is Literal:
         for allowed in args:
-            if type(value) is type(allowed) and value == allowed:
+            if isinstance(allowed, Enum):
+                if value is allowed:
+                    return allowed
+                if type(value) is type(allowed.value) and value == allowed.value:
+                    return allowed
+            elif type(value) is type(allowed) and value == allowed:
                 return value
         raise ToolValidationError(
             f"Argument '{param_name}' must be one of {list(args)!r}, got {value!r}"
@@ -175,7 +224,10 @@ def coerce_argument(
     if isinstance(target, type) and issubclass(target, Enum):
         if isinstance(value, target):
             return value
-        if issubclass(target, int) and isinstance(value, bool):
+        if isinstance(value, bool):
+            for member in target:
+                if isinstance(member.value, bool) and member.value is value:
+                    return member
             raise ToolValidationError(
                 f"Argument '{param_name}' must be a valid {target.__name__}, got boolean"
             )
@@ -270,10 +322,20 @@ def format_tool_result(value: Any) -> list[dict[str, str]]:
     if isinstance(value, str):
         return [{"type": "text", "text": value}]
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        text = json.dumps(dataclasses.asdict(value), ensure_ascii=False, default=_json_default)
+        text = json.dumps(
+            dataclasses.asdict(value),
+            ensure_ascii=False,
+            default=_json_default,
+            allow_nan=False,
+        )
         return [{"type": "text", "text": text}]
     if isinstance(value, (dict, list, tuple, set, frozenset, int, float, bool, Enum)):
-        text = json.dumps(value, ensure_ascii=False, default=_json_default)
+        text = json.dumps(
+            value,
+            ensure_ascii=False,
+            default=_json_default,
+            allow_nan=False,
+        )
         return [{"type": "text", "text": text}]
     return [{"type": "text", "text": str(value)}]
 
@@ -337,6 +399,13 @@ class Tool:
         return bound
 
 
+def _is_async_callable(fn: Any) -> bool:
+    if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
+        return True
+    target = unwrap_callable_target(fn)
+    return inspect.iscoroutinefunction(target) or inspect.isasyncgenfunction(target)
+
+
 class ToolRegistry:
     """In-memory registry for MCP tools."""
 
@@ -353,9 +422,10 @@ class ToolRegistry:
         """Inspect and register a synchronous Python callable as an MCP tool."""
         if not callable(fn):
             raise ToolRegistrationError("Tool target must be callable")
-        if inspect.iscoroutinefunction(fn):
+        if _is_async_callable(fn):
+            label = name or getattr(fn, "__name__", repr(fn))
             raise ToolRegistrationError(
-                f"Tool '{name or fn.__name__}': async functions are not supported in synchronous SimpleMCP"
+                f"Tool '{label}': async callables are not supported in synchronous SimpleMCP"
             )
 
         tool_name = name if name is not None else getattr(fn, "__name__", "")
@@ -415,6 +485,7 @@ class ToolRegistry:
 
         try:
             result = tool.fn(**bound_args)
+            content = format_tool_result(result)
         except ToolError as exc:
             return {
                 "content": [{"type": "text", "text": str(exc)}],
@@ -427,6 +498,6 @@ class ToolRegistry:
             }
 
         return {
-            "content": format_tool_result(result),
+            "content": content,
             "isError": False,
         }

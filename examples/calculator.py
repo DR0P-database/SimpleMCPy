@@ -77,12 +77,18 @@ def range_stats(
     """Compute count, sum, and average for an integer range."""
     # Even if user code calls print(), SimpleMCP redirects stdout to stderr
     print(f"Computing stats for {bounds} ({mode})")
-    stop = bounds.end + 1 if mode == "inclusive" else bounds.end
-    values = list(range(bounds.start, stop, bounds.step))
-    if not values:
+    if bounds.step == 0:
+        raise ToolError("Step must not be zero")
+    if mode == "inclusive":
+        stop = bounds.end + (1 if bounds.step > 0 else -1)
+    else:
+        stop = bounds.end
+    values = range(bounds.start, stop, bounds.step)
+    count = len(values)
+    if count == 0:
         raise ToolError("Range produced no values")
-    total = sum(values)
-    return RangeStats(count=len(values), total=total, average=total / len(values))
+    total = count * (values[0] + values[-1]) // 2
+    return RangeStats(count=count, total=total, average=total / count)
 
 
 if __name__ == "__main__":

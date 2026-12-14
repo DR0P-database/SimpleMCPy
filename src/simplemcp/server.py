@@ -26,7 +26,6 @@ from .transport import StdioTransport, Transport
 SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = (
     "2025-11-25",
     "2025-06-18",
-    "2025-03-26",
     "2024-11-05",
 )
 DEFAULT_PROTOCOL_VERSION: str = SUPPORTED_PROTOCOL_VERSIONS[0]
@@ -111,6 +110,7 @@ class SimpleMCP:
 
         try:
             result = self._dispatch(message)
+            return serialize_message(make_result(message.id, result))
         except JSONRPCError as exc:
             return serialize_message(
                 make_error(message.id, exc.code, exc.message, exc.data)
@@ -119,8 +119,6 @@ class SimpleMCP:
             return serialize_message(
                 make_error(message.id, INTERNAL_ERROR, f"Internal error: {exc}")
             )
-
-        return serialize_message(make_result(message.id, result))
 
     def _handle_notification(self, notification: JSONRPCNotification) -> None:
         if notification.method == "notifications/initialized":
@@ -193,6 +191,11 @@ class SimpleMCP:
 
         return self._tools.call(name, arguments)
 
+    def _reset_session(self) -> None:
+        self._initialized = False
+        self._client_initialized = False
+        self._protocol_version = DEFAULT_PROTOCOL_VERSION
+
     def run(
         self,
         *,
@@ -200,6 +203,7 @@ class SimpleMCP:
         redirect_stdout: bool = True,
     ) -> None:
         """Run the synchronous MCP server loop over stdio (or a custom transport)."""
+        self._reset_session()
         active_transport = transport if transport is not None else StdioTransport()
 
         def _serve() -> None:
@@ -211,8 +215,11 @@ class SimpleMCP:
             except (KeyboardInterrupt, BrokenPipeError):
                 pass
 
-        if redirect_stdout:
-            with contextlib.redirect_stdout(sys.stderr):
+        try:
+            if redirect_stdout:
+                with contextlib.redirect_stdout(sys.stderr):
+                    _serve()
+            else:
                 _serve()
-        else:
-            _serve()
+        finally:
+            self._reset_session()

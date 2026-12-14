@@ -2,8 +2,23 @@
 
 from __future__ import annotations
 
+import io
 import sys
 from typing import Protocol, TextIO
+
+
+def _ensure_utf8_stream(stream: TextIO) -> TextIO:
+    encoding = (getattr(stream, "encoding", None) or "").lower().replace("_", "-")
+    if encoding == "utf-8":
+        return stream
+    reconfigure = getattr(stream, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(encoding="utf-8")
+        return stream
+    buffer = getattr(stream, "buffer", None)
+    if buffer is not None:
+        return io.TextIOWrapper(buffer, encoding="utf-8")
+    return stream
 
 
 class Transport(Protocol):
@@ -26,8 +41,12 @@ class StdioTransport:
         input_stream: TextIO | None = None,
         output_stream: TextIO | None = None,
     ) -> None:
-        self._input = input_stream if input_stream is not None else sys.stdin
-        self._output = output_stream if output_stream is not None else sys.stdout
+        self._input = (
+            input_stream if input_stream is not None else _ensure_utf8_stream(sys.stdin)
+        )
+        self._output = (
+            output_stream if output_stream is not None else _ensure_utf8_stream(sys.stdout)
+        )
 
     def read_message(self) -> str | None:
         """Read the next non-empty line from input stream; returns None on EOF."""
