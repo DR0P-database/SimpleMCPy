@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import gc
 import io
 import unittest
 from unittest import mock
 
 from simplemcp.transport import StdioTransport
+
+
+class _LegacyStreamWithoutReconfigure:
+    def __init__(self, raw_buffer: io.BytesIO, encoding: str = "ascii") -> None:
+        self.buffer = raw_buffer
+        self.encoding = encoding
 
 
 class TestStdioTransport(unittest.TestCase):
@@ -53,6 +60,24 @@ class TestStdioTransport(unittest.TestCase):
 
         self.assertEqual(explicit_in.encoding.lower(), "ascii")
         self.assertEqual(explicit_out.encoding.lower(), "ascii")
+
+    def test_fallback_utf8_wrapper_does_not_close_borrowed_buffers(self) -> None:
+        in_raw = io.BytesIO('{"jsonrpc":"2.0","id":1,"method":"ping"}\n'.encode("utf-8"))
+        out_raw = io.BytesIO()
+        legacy_in = _LegacyStreamWithoutReconfigure(in_raw)
+        legacy_out = _LegacyStreamWithoutReconfigure(out_raw)
+
+        with mock.patch("sys.stdin", legacy_in), mock.patch("sys.stdout", legacy_out):
+            transport = StdioTransport()
+            line = transport.read_message()
+            transport.write_message('{"text":"Привет"}')
+            del transport
+            gc.collect()
+
+        self.assertEqual(line, '{"jsonrpc":"2.0","id":1,"method":"ping"}')
+        self.assertFalse(in_raw.closed)
+        self.assertFalse(out_raw.closed)
+        self.assertEqual(out_raw.getvalue().decode("utf-8"), '{"text":"Привет"}\n')
 
 
 if __name__ == "__main__":

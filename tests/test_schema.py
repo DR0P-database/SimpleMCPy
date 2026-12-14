@@ -63,6 +63,16 @@ class WithInitVar:
     optional_flag: InitVar[bool] = False
 
 
+@dataclass(init=False)
+class CustomInitDataclass:
+    required_by_init: int = 5
+    optional_by_init: str
+
+    def __init__(self, required_by_init: int, optional_by_init: str = "abc") -> None:
+        self.required_by_init = required_by_init
+        self.optional_by_init = optional_by_init
+
+
 class CallableAdder:
     def __call__(self, left: int, right: int = 1) -> int:
         """Add two integers."""
@@ -293,6 +303,23 @@ class TestSchema(unittest.TestCase):
                     "optional_flag": {"type": "boolean", "default": False},
                 },
                 "required": ["value", "token"],
+            },
+        )
+
+    def test_dataclass_custom_init_uses_constructor_defaults(self) -> None:
+        annotation = CustomInitDataclass
+
+        schema = type_to_schema(annotation)
+
+        self.assertEqual(
+            schema,
+            {
+                "type": "object",
+                "properties": {
+                    "required_by_init": {"type": "integer"},
+                    "optional_by_init": {"type": "string", "default": "abc"},
+                },
+                "required": ["required_by_init"],
             },
         )
 

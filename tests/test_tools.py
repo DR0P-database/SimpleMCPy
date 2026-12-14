@@ -34,6 +34,11 @@ class BoolEnum(Enum):
     NO = False
 
 
+class NullableEnum(Enum):
+    EMPTY = None
+    SET = "set"
+
+
 class AsyncCallable:
     async def __call__(self, x: int) -> int:
         return x
@@ -237,6 +242,30 @@ class TestTools(unittest.TestCase):
             json.loads(result["content"][0]["text"]),
             {"is_enum": True, "value": "fast"},
         )
+
+    def test_call_accepts_null_for_nullable_literal_and_enum(self) -> None:
+        registry = ToolRegistry()
+
+        def pick_literal(choice: Literal["auto", None]) -> str:
+            return "none" if choice is None else choice
+
+        def pick_enum(state: NullableEnum) -> str:
+            return state.name
+
+        def pick_union(value: Literal["auto", None] | int) -> str:
+            return "none" if value is None else str(value)
+
+        registry.register(pick_literal)
+        registry.register(pick_enum)
+        registry.register(pick_union)
+
+        res_lit = registry.call("pick_literal", {"choice": None})
+        res_enum = registry.call("pick_enum", {"state": None})
+        res_union = registry.call("pick_union", {"value": None})
+
+        self.assertEqual(res_lit["content"], [{"type": "text", "text": "none"}])
+        self.assertEqual(res_enum["content"], [{"type": "text", "text": "EMPTY"}])
+        self.assertEqual(res_union["content"], [{"type": "text", "text": "none"}])
 
     def test_call_rejects_bool_for_plain_int_enum_but_allows_bool_enum(self) -> None:
         registry = ToolRegistry()
