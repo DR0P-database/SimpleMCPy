@@ -37,6 +37,7 @@ from typing import (
 
 from .exceptions import ToolRegistrationError
 
+_HAS_DEFAULT_FACTORY = getattr(dataclasses, "_HAS_DEFAULT_FACTORY", object())
 _READONLY_ORIGIN = getattr(typing, "ReadOnly", None)
 _UNWRAP_ORIGINS = tuple(
     origin
@@ -312,6 +313,7 @@ def type_to_schema(
             return {"type": "object"}
         next_seen = _seen | {annotation}
         hints = get_resolved_type_hints(annotation)
+        init_hints = get_resolved_type_hints(annotation.__init__)
         dc_fields = getattr(annotation, "__dataclass_fields__", {})
         properties = {}
         required = []
@@ -321,24 +323,17 @@ def type_to_schema(
             dc_field = dc_fields.get(param_name)
             raw_type = hints.get(
                 param_name,
-                dc_field.type if dc_field is not None else param.annotation,
+                init_hints.get(
+                    param_name,
+                    dc_field.type if dc_field is not None else param.annotation,
+                ),
             )
             if isinstance(raw_type, dataclasses.InitVar):
                 raw_type = raw_type.type
             field_schema = dict(type_to_schema(raw_type, _seen=next_seen))
-            if dc_field is not None:
-                if (
-                    dc_field.default is dataclasses.MISSING
-                    and dc_field.default_factory is dataclasses.MISSING
-                ):
-                    required.append(param_name)
-                elif dc_field.default is not dataclasses.MISSING:
-                    ok, default_val = _json_default_value(dc_field.default)
-                    if ok:
-                        field_schema["default"] = default_val
-            elif param.default is inspect.Parameter.empty:
+            if param.default is inspect.Parameter.empty:
                 required.append(param_name)
-            else:
+            elif param.default is not _HAS_DEFAULT_FACTORY:
                 ok, default_val = _json_default_value(param.default)
                 if ok:
                     field_schema["default"] = default_val

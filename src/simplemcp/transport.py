@@ -4,7 +4,28 @@ from __future__ import annotations
 
 import io
 import sys
-from typing import Protocol, TextIO
+from typing import Any, Protocol, TextIO
+
+
+class _NonClosingTextIOWrapper(io.TextIOWrapper):
+    """TextIOWrapper that detaches instead of closing a borrowed binary buffer."""
+
+    def __init__(self, buffer: Any, *, encoding: str = "utf-8") -> None:
+        super().__init__(buffer, encoding=encoding)
+        self._detached = False
+
+    def close(self) -> None:
+        if self._detached:
+            return
+        self._detached = True
+        try:
+            self.flush()
+        except (ValueError, OSError):
+            pass
+        try:
+            self.detach()
+        except ValueError:
+            pass
 
 
 def _ensure_utf8_stream(stream: TextIO) -> TextIO:
@@ -17,7 +38,7 @@ def _ensure_utf8_stream(stream: TextIO) -> TextIO:
         return stream
     buffer = getattr(stream, "buffer", None)
     if buffer is not None:
-        return io.TextIOWrapper(buffer, encoding="utf-8")
+        return _NonClosingTextIOWrapper(buffer, encoding="utf-8")
     return stream
 
 

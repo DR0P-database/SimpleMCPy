@@ -143,6 +143,39 @@ def coerce_argument(
             f"Argument '{param_name}' has invalid value {value!r} for expected union type"
         )
 
+    # Literal[...] (checked before general null rejection to support Literal[..., None])
+    if origin is Literal:
+        for allowed in args:
+            if isinstance(allowed, Enum):
+                if value is allowed:
+                    return allowed
+                if type(value) is type(allowed.value) and value == allowed.value:
+                    return allowed
+            elif type(value) is type(allowed) and value == allowed:
+                return value
+        raise ToolValidationError(
+            f"Argument '{param_name}' must be one of {list(args)!r}, got {value!r}"
+        )
+
+    # Enum / StrEnum / IntEnum (checked before general null rejection to support None-valued members)
+    if isinstance(target, type) and issubclass(target, Enum):
+        if isinstance(value, target):
+            return value
+        if isinstance(value, bool):
+            for member in target:
+                if isinstance(member.value, bool) and member.value is value:
+                    return member
+            raise ToolValidationError(
+                f"Argument '{param_name}' must be a valid {target.__name__}, got boolean"
+            )
+        try:
+            return target(value)
+        except (ValueError, TypeError) as exc:
+            allowed_values = [m.value for m in target]
+            raise ToolValidationError(
+                f"Argument '{param_name}' must be one of {allowed_values!r}, got {value!r}"
+            ) from exc
+
     if value is None:
         raise ToolValidationError(f"Argument '{param_name}' cannot be null")
 
@@ -205,39 +238,6 @@ def coerce_argument(
         raise ToolValidationError(
             f"Argument '{param_name}' must be a string, got {type(value).__name__}"
         )
-
-    # Literal[...]
-    if origin is Literal:
-        for allowed in args:
-            if isinstance(allowed, Enum):
-                if value is allowed:
-                    return allowed
-                if type(value) is type(allowed.value) and value == allowed.value:
-                    return allowed
-            elif type(value) is type(allowed) and value == allowed:
-                return value
-        raise ToolValidationError(
-            f"Argument '{param_name}' must be one of {list(args)!r}, got {value!r}"
-        )
-
-    # Enum / StrEnum / IntEnum
-    if isinstance(target, type) and issubclass(target, Enum):
-        if isinstance(value, target):
-            return value
-        if isinstance(value, bool):
-            for member in target:
-                if isinstance(member.value, bool) and member.value is value:
-                    return member
-            raise ToolValidationError(
-                f"Argument '{param_name}' must be a valid {target.__name__}, got boolean"
-            )
-        try:
-            return target(value)
-        except (ValueError, TypeError) as exc:
-            allowed_values = [m.value for m in target]
-            raise ToolValidationError(
-                f"Argument '{param_name}' must be one of {allowed_values!r}, got {value!r}"
-            ) from exc
 
     # Shallow container checks (no recursive element coercion)
     if target is list or origin in _SEQUENCE_ORIGINS:
