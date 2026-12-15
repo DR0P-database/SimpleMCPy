@@ -26,8 +26,6 @@ if _log_file := os.environ.get("SIMPLEMCP_LOG_FILE", "").strip():
     _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s"))
     _logger.addHandler(_handler)
 
-__version__ = "0.1.0"
-
 __all__ = [
     "DEFAULT_PROTOCOL_VERSION",
     "JSONRPCError",
@@ -40,5 +38,4 @@ __all__ = [
     "ToolRegistrationError",
     "ToolValidationError",
     "Transport",
-    "__version__",
 ]
