@@ -27,7 +27,7 @@ if __name__ == "__main__":
 - **Ноль внешних зависимостей** — только стандартная библиотека Python 3.12+ (включая `unittest` для тестов).
 - **Синхронный `stdio`-транспорт** (newline-delimited JSON-RPC 2.0, строгий UTF-8) с защитой `stdout` (перенаправление `print()` в `stderr` по умолчанию).
 - **Автогенерация JSON Schema** из аннотаций типов Python: примитивы, `list`/`set`/`tuple`/`dict`, `Optional`/`Union`, `Literal`, `Enum`/`StrEnum`/`IntEnum`, `TypedDict`, `dataclass` (вкл. `InitVar`), `Annotated`, `type`-алиасы, плюс описания параметров из `Annotated` и Google-style docstring (`Args:`).
-- **Минимальная неглубокая валидация и каст аргументов** верхнего уровня с разделением ошибок протокола (`-32602`) и ошибок выполнения инструмента (`isError: true`).
+- **Минимальная неглубокая валидация и каст аргументов** верхнего уровня: ошибки аргументов и исполнения тула возвращаются через `isError: true` (чтобы LLM могла исправиться), а структурные ошибки протокола и неизвестный тул — как `-32602`.
 - **Согласование версии MCP** (`2025-11-25`, `2025-06-18`, `2024-11-05`), `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
 - **Логирование без зависимостей** через стандартный `logging.getLogger(__name__)` (`NullHandler` на `simplemcp` в `__init__.py`, опциональный файл по `SIMPLEMCP_LOG_FILE` / `SIMPLEMCP_LOG_LEVEL` и передача своего `SimpleMCP(..., logger=...)`).
 

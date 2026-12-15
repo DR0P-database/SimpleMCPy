@@ -481,7 +481,10 @@ class ToolRegistry:
         try:
             bound_args = tool.validate_arguments(arguments)
         except ToolValidationError as exc:
-            raise JSONRPCError(INVALID_PARAMS, str(exc)) from exc
+            return {
+                "content": [{"type": "text", "text": str(exc)}],
+                "isError": True,
+            }
 
         try:
             result = tool.fn(**bound_args)

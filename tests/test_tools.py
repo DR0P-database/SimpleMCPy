@@ -214,7 +214,7 @@ class TestTools(unittest.TestCase):
             {"type": "int", "value": big_int},
         )
 
-    def test_call_float_overflow_raises_invalid_params(self) -> None:
+    def test_call_float_overflow_returns_is_error_true(self) -> None:
         registry = ToolRegistry()
 
         def take_float(x: float) -> float:
@@ -222,10 +222,10 @@ class TestTools(unittest.TestCase):
 
         registry.register(take_float)
 
-        with self.assertRaises(JSONRPCError) as ctx:
-            registry.call("take_float", {"x": 10**400})
+        result = registry.call("take_float", {"x": 10**400})
 
-        self.assertEqual(ctx.exception.code, INVALID_PARAMS)
+        self.assertTrue(result["isError"])
+        self.assertIn("overflows", result["content"][0]["text"])
 
     def test_call_matches_enum_literal_from_wire_value(self) -> None:
         registry = ToolRegistry()
@@ -279,14 +279,12 @@ class TestTools(unittest.TestCase):
         registry.register(f_plain)
         registry.register(f_bool_enum)
 
-        with self.assertRaises(JSONRPCError) as ctx:
-            registry.call("f_plain", {"state": True})
+        bad_res = registry.call("f_plain", {"state": True})
+        ok_res = registry.call("f_bool_enum", {"flag": True})
 
-        res = registry.call("f_bool_enum", {"flag": True})
-
-        self.assertEqual(ctx.exception.code, INVALID_PARAMS)
-        self.assertFalse(res["isError"])
-        self.assertEqual(res["content"], [{"type": "text", "text": "true"}])
+        self.assertTrue(bad_res["isError"])
+        self.assertFalse(ok_res["isError"])
+        self.assertEqual(ok_res["content"], [{"type": "text", "text": "true"}])
 
     def test_call_rejects_bool_for_int_literal_and_intenum(self) -> None:
         registry = ToolRegistry()
@@ -305,10 +303,9 @@ class TestTools(unittest.TestCase):
 
         for tool_name in ("f_int", "f_lit", "f_enum"):
             with self.subTest(tool_name=tool_name):
-                with self.assertRaises(JSONRPCError) as ctx:
-                    registry.call(tool_name, {"x": True})
+                result = registry.call(tool_name, {"x": True})
 
-                self.assertEqual(ctx.exception.code, INVALID_PARAMS)
+                self.assertTrue(result["isError"])
 
     def test_call_rejects_non_bool_values_for_bool(self) -> None:
         registry = ToolRegistry()
@@ -320,12 +317,11 @@ class TestTools(unittest.TestCase):
 
         for bad_value in ("false", 1, 0):
             with self.subTest(bad_value=bad_value):
-                with self.assertRaises(JSONRPCError) as ctx:
-                    registry.call("f_bool", {"flag": bad_value})
+                result = registry.call("f_bool", {"flag": bad_value})
 
-                self.assertEqual(ctx.exception.code, INVALID_PARAMS)
+                self.assertTrue(result["isError"])
 
-    def test_call_missing_required_argument_raises_invalid_params(self) -> None:
+    def test_call_missing_required_argument_returns_is_error_true(self) -> None:
         registry = ToolRegistry()
 
         def greet(name: str) -> str:
@@ -333,12 +329,12 @@ class TestTools(unittest.TestCase):
 
         registry.register(greet)
 
-        with self.assertRaises(JSONRPCError) as ctx:
-            registry.call("greet", {})
+        result = registry.call("greet", {})
 
-        self.assertEqual(ctx.exception.code, INVALID_PARAMS)
+        self.assertTrue(result["isError"])
+        self.assertIn("Missing required argument 'name'", result["content"][0]["text"])
 
-    def test_call_unknown_argument_raises_invalid_params(self) -> None:
+    def test_call_unknown_argument_returns_is_error_true(self) -> None:
         registry = ToolRegistry()
 
         def greet(name: str) -> str:
@@ -346,10 +342,10 @@ class TestTools(unittest.TestCase):
 
         registry.register(greet)
 
-        with self.assertRaises(JSONRPCError) as ctx:
-            registry.call("greet", {"name": "Bob", "extra": 1})
+        result = registry.call("greet", {"name": "Bob", "extra": 1})
 
-        self.assertEqual(ctx.exception.code, INVALID_PARAMS)
+        self.assertTrue(result["isError"])
+        self.assertIn("Unexpected argument(s)", result["content"][0]["text"])
 
     def test_call_unknown_tool_raises_invalid_params(self) -> None:
         registry = ToolRegistry()
