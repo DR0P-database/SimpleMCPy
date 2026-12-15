@@ -139,10 +139,20 @@ def make_error(
 
 
 def serialize_message(message: dict[str, Any]) -> str:
-    """Serialize a JSON-RPC message to a compact single-line JSON string."""
-    return json.dumps(
+    """Serialize a JSON-RPC message to a compact single-line UTF-8-encodable JSON string."""
+    raw = json.dumps(
         message,
         ensure_ascii=False,
         separators=(",", ":"),
         allow_nan=False,
     )
+    try:
+        raw.encode("utf-8")
+    except UnicodeEncodeError:
+        return json.dumps(
+            message,
+            ensure_ascii=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+    return raw
