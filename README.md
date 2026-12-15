@@ -87,12 +87,6 @@ if __name__ == "__main__":
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-Отдельный прогон тестов логирования (включая проверку `assertLogs("simplemcp")`, кастомного `logger=...` и subprocess-теста с `SIMPLEMCP_LOG_FILE`):
-
-```bash
-PYTHONPATH=src python3 -m unittest tests/test_logging.py -v
-```
-
 ### 2. Ручной CLI-прогон с записью лога в файл
 
 Переменные окружения `SIMPLEMCP_LOG_FILE` и `SIMPLEMCP_LOG_LEVEL` (`INFO` по умолчанию, `DEBUG` — полный JSON-RPC трафик `<<`/`>>`) подключают `FileHandler` автоматически при импорте `simplemcp`, не засоряя `stdout`:
@@ -109,38 +103,8 @@ cat /tmp/simplemcp.log
 ```
 
 В `stdout` выведутся только чистые однострочные JSON-RPC ответы, а в `/tmp/simplemcp.log` — полная трассировка:
-- `INFO` — старт/стоп сервера, `initialize` (версия и клиент), вызовы тулов и время выполнения в мс (без сырых аргументов/ответов).
-- `WARNING` — ошибки протокола (`-32700`, `-32602`, ...) и ошибки внутри тулов (`isError: true`).
-- `ERROR` — неожиданные внутренние ошибки (`-32603`) со стектрейсом.
-- `DEBUG` — сырые входящие (`<<`) и исходящие (`>>`) JSON-RPC сообщения, регистрация тулов и проигнорированные уведомления.
 
-### 3. Живое тестирование в Antigravity / Claude Desktop / Cursor
-
-Добавьте сервер в `~/.gemini/config/mcp_config.json` (для Antigravity) с переменными логирования:
-
-```json
-{
-  "mcpServers": {
-    "simplemcp-calculator": {
-      "command": "python3",
-      "args": ["/path/to/SimpleMCP/examples/calculator.py"],
-      "env": {
-        "PYTHONPATH": "/path/to/SimpleMCP/src",
-        "SIMPLEMCP_LOG_LEVEL": "DEBUG",
-        "SIMPLEMCP_LOG_FILE": "/tmp/simplemcp.log"
-      }
-    }
-  }
-}
-```
-
-Откройте новую сессию клиента и в соседнем терминале наблюдайте логи в реальном времени:
-
-```bash
-tail -f /tmp/simplemcp.log
-```
-
-### 4. Использование своего логгера и стандартного `logging`
+### 3. Использование своего логгера и стандартного `logging`
 
 Модули библиотеки используют дочерний `logging.getLogger(__name__)` (`simplemcp.server`) с `NullHandler` на `simplemcp`, поэтому логи не мешают корневому логгеру приложения и легко перехватываются в коде или тестах:
 
