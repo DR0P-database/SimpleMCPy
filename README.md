@@ -5,44 +5,22 @@
 ## Быстрый старт
 
 ```python
-from enum import StrEnum
-from typing import Annotated
-from simplemcp import SimpleMCP, ToolError
+from simplemcp import SimpleMCP
 
-mcp = SimpleMCP("calculator", version="0.1.0", instructions="Basic arithmetic tools")
-
-
-class Operation(StrEnum):
-    ADD = "add"
-    SUB = "sub"
+mcp = SimpleMCP("demo")
 
 
 @mcp.tool
-def add(a: int, b: int) -> int:
-    """Add two integers."""
-    return a + b
-
-
-@mcp.tool(name="calc", description="Perform an arithmetic operation")
-def calculate(
-    x: Annotated[float, "First operand"],
-    y: Annotated[float, "Second operand"],
-    op: Operation = Operation.ADD,
-) -> float:
-    return x + y if op is Operation.ADD else x - y
-
-
-@mcp.tool
-def divide(a: float, b: float) -> float:
-    """Divide a by b."""
-    if b == 0:
-        raise ToolError("Division by zero is not allowed")
-    return a / b
+def hello(name: str) -> str:
+    """Greet a user by name."""
+    return f"Hello, {name}!"
 
 
 if __name__ == "__main__":
     mcp.run()
 ```
+
+Более подробный пример (`StrEnum`, `dataclass`, `Annotated`, `Literal`, `ToolError`) — в [examples/calculator.py](examples/calculator.py).
 
 ## Возможности
 
@@ -73,7 +51,8 @@ if __name__ == "__main__":
 - **Объект `Context`** для хендлеров (отправка логов клиенту `notifications/message`, прогресс `notifications/progress`, sampling, elicitation, доступ к метаданным сессии).
 - **Медиа и структурированный вывод** (`ImageContent`, `AudioContent`, `structuredContent`, `outputSchema`).
 - **Сетевые транспорты и безопасность**: нет Streamable HTTP / SSE, OAuth / auth middleware, rate-limiting и лимитов размера сообщений.
-- **Прочие расширения протокола**: нет JSON-RPC batching (`2025-03-26`), курсорной пагинации, динамических `notifications/*/list_changed` и `roots`.
+- **Неподдерживаемые версии протокола MCP**: ревизия **`2025-03-26`** (требует JSON-RPC batching) и более новые stateless-ревизии без handshake (`2026-07-28+`) **не поддерживаются** — при их запросе в `initialize` сервер отвечает версией по умолчанию (`2025-11-25`). Поддерживаются только `2025-11-25`, `2025-06-18` и `2024-11-05`.
+- **Прочие расширения протокола**: нет курсорной пагинации, динамических `notifications/*/list_changed` и `roots`.
 
 **Когда подходит SimpleMCP:** локальные `stdio`-инструменты для Antigravity, Claude Desktop, Cursor и внутренних скриптов, где нужны мгновенный старт, ноль зависимостей и компактная кодовая база, которую легко прочитать целиком. Для сетевых, асинхронных серверов, `Resources`/`Prompts` и сложной вложенной валидации лучше брать официальный `mcp` / `FastMCP`.
 
