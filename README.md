@@ -51,6 +51,36 @@ if __name__ == "__main__":
 - **Автогенерация JSON Schema** из аннотаций типов Python: примитивы, `list`/`set`/`tuple`/`dict`, `Optional`/`Union`, `Literal`, `Enum`/`StrEnum`/`IntEnum`, `TypedDict`, `dataclass`, `Annotated`, плюс описания параметров из `Annotated` и Google-style docstring (`Args:`).
 - **Минимальная неглубокая валидация и каст аргументов** верхнего уровня с разделением ошибок протокола (`-32602`) и ошибок выполнения инструмента (`isError: true`).
 - **Согласование версии MCP** (`2025-11-25`, `2025-06-18`, `2024-11-05`), `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
+- **Логирование без зависимостей** через стандартный `logging.getLogger(__name__)` (`NullHandler` на `simplemcp` в `__init__.py`, плюс опциональный файл через `SIMPLEMCP_LOG_FILE` / `SIMPLEMCP_LOG_LEVEL`).
+
+## Логирование и отладка
+
+Самый удобный способ отладки внутри MCP-клиента (Antigravity, Claude Desktop, Cursor) — включить лог-файл через `env` в `mcp_config.json`, не меняя код сервера:
+
+```json
+{
+  "mcpServers": {
+    "simplemcp-calculator": {
+      "command": "python3",
+      "args": ["/path/to/SimpleMCP/examples/calculator.py"],
+      "env": {
+        "PYTHONPATH": "/path/to/SimpleMCP/src",
+        "SIMPLEMCP_LOG_LEVEL": "DEBUG",
+        "SIMPLEMCP_LOG_FILE": "/tmp/simplemcp.log"
+      }
+    }
+  }
+}
+```
+
+И смотреть поток событий в отдельном терминале через `tail -f /tmp/simplemcp.log` (`INFO` пишет старт/стоп, `initialize` и время выполнения каждого тула без сырых payload; `DEBUG` добавляет полный JSON-RPC трафик `<<`/`>>`).
+
+Также можно подключить любой свой хендлер стандартно через `logging`:
+```python
+import logging
+
+logging.getLogger("simplemcp").setLevel(logging.DEBUG)
+```
 
 ## Проверка и тесты
 

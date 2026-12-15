@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import contextlib
+import logging
 import sys
+import time
 from typing import Any, TypeVar, overload
 
 from .exceptions import JSONRPCError
@@ -22,6 +24,9 @@ from .jsonrpc import (
 )
 from .tools import Tool, ToolRegistry
 from .transport import StdioTransport, Transport
+
+logger = logging.getLogger(__name__)
+_DEFAULT_LOGGER = logger
 
 SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = (
     "2025-11-25",
@@ -42,10 +47,12 @@ class SimpleMCP:
         *,
         version: str = "0.1.0",
         instructions: str | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.name = name
         self.version = version
         self.instructions = instructions
+        self._logger = logger if logger is not None else _DEFAULT_LOGGER
         self._tools = ToolRegistry()
         self._initialized = False
         self._client_initialized = False
@@ -78,7 +85,8 @@ class SimpleMCP:
         """Register a function as an MCP tool (supports `@mcp.tool` and `@mcp.tool(...)`)."""
 
         def decorator(func: F) -> F:
-            self._tools.register(func, name=name, description=description)
+            registered = self._tools.register(func, name=name, description=description)
+            self._logger.debug("Registered tool '%s'", registered.name)
             return func
 
         if fn is not None:
@@ -93,16 +101,22 @@ class SimpleMCP:
         description: str | None = None,
     ) -> Tool:
         """Imperatively register a callable as an MCP tool."""
-        return self._tools.register(fn, name=name, description=description)
+        registered = self._tools.register(fn, name=name, description=description)
+        self._logger.debug("Registered tool '%s'", registered.name)
+        return registered
 
     def handle_raw_message(self, raw: str) -> str | None:
         """Process a single raw JSON-RPC message and return a serialized response or None."""
+        self._logger.debug("<< %s", raw)
         try:
             message = parse_message(raw)
         except JSONRPCError as exc:
-            return serialize_message(
+            self._logger.warning("Protocol error %d: %s", exc.code, exc.message)
+            response = serialize_message(
                 make_error(exc.request_id, exc.code, exc.message, exc.data)
             )
+            self._logger.debug(">> %s", response)
+            return response
 
         if isinstance(message, JSONRPCNotification):
             self._handle_notification(message)
@@ -110,20 +124,27 @@ class SimpleMCP:
 
         try:
             result = self._dispatch(message)
-            return serialize_message(make_result(message.id, result))
+            response = serialize_message(make_result(message.id, result))
         except JSONRPCError as exc:
-            return serialize_message(
+            self._logger.warning("Protocol error %d: %s", exc.code, exc.message)
+            response = serialize_message(
                 make_error(message.id, exc.code, exc.message, exc.data)
             )
         except Exception as exc:
-            return serialize_message(
+            self._logger.exception("Unhandled internal error in '%s'", message.method)
+            response = serialize_message(
                 make_error(message.id, INTERNAL_ERROR, f"Internal error: {exc}")
             )
+
+        self._logger.debug(">> %s", response)
+        return response
 
     def _handle_notification(self, notification: JSONRPCNotification) -> None:
         if notification.method == "notifications/initialized":
             self._client_initialized = True
-        # Other notifications (e.g. notifications/cancelled) are ignored per JSON-RPC 2.0
+            self._logger.info("Client confirmed initialization")
+        else:
+            self._logger.debug("Ignored notification '%s'", notification.method)
 
     def _dispatch(self, request: JSONRPCRequest) -> dict[str, Any]:
         match request.method:
@@ -160,6 +181,18 @@ class SimpleMCP:
         self._protocol_version = negotiated
         self._initialized = True
 
+        client_info = params.get("clientInfo")
+        client_name = (
+            client_info.get("name", "unknown")
+            if isinstance(client_info, dict)
+            else "unknown"
+        )
+        self._logger.info(
+            "Initialized session: protocol=%s client=%s",
+            negotiated,
+            client_name,
+        )
+
         result: dict[str, Any] = {
             "protocolVersion": negotiated,
             "capabilities": {
@@ -189,7 +222,14 @@ class SimpleMCP:
                 "Invalid params: 'arguments' must be an object",
             )
 
-        return self._tools.call(name, arguments)
+        start = time.perf_counter()
+        result = self._tools.call(name, arguments)
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        if result.get("isError"):
+            self._logger.warning("Tool '%s' failed in %.2fms", name, elapsed_ms)
+        else:
+            self._logger.info("Tool '%s' completed in %.2fms", name, elapsed_ms)
+        return result
 
     def _reset_session(self) -> None:
         self._initialized = False
@@ -207,6 +247,7 @@ class SimpleMCP:
         active_transport = transport if transport is not None else StdioTransport()
 
         def _serve() -> None:
+            self._logger.info("Starting SimpleMCP server '%s' v%s", self.name, self.version)
             try:
                 while (raw := active_transport.read_message()) is not None:
                     response = self.handle_raw_message(raw)
@@ -214,6 +255,8 @@ class SimpleMCP:
                         active_transport.write_message(response)
             except (KeyboardInterrupt, BrokenPipeError):
                 pass
+            finally:
+                self._logger.info("Stopping SimpleMCP server '%s'", self.name)
 
         try:
             if redirect_stdout:
