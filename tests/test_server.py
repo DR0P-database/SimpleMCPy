@@ -150,6 +150,19 @@ class TestSimpleMCPServer(unittest.TestCase):
 
         self.assertEqual(responses[1]["error"]["code"], INTERNAL_ERROR)
 
+    def test_unpaired_surrogate_request_id_writes_valid_utf8_response(self) -> None:
+        mcp = self._make_server()
+        in_raw = io.BytesIO(b'{"jsonrpc":"2.0","id":"\\ud800","method":"ping"}\n')
+        out_raw = io.BytesIO()
+        in_stream = io.TextIOWrapper(in_raw, encoding="utf-8")
+        out_stream = io.TextIOWrapper(out_raw, encoding="utf-8")
+        transport = StdioTransport(input_stream=in_stream, output_stream=out_stream)
+
+        mcp.run(transport=transport, redirect_stdout=False)
+
+        response = json.loads(out_raw.getvalue().decode("utf-8").strip())
+        self.assertEqual(response, {"jsonrpc": "2.0", "id": "\ud800", "result": {}})
+
     def test_notifications_produce_no_response(self) -> None:
         mcp = self._make_server()
         messages = [

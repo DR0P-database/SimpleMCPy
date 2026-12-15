@@ -144,6 +144,15 @@ class TestJSONRPC(unittest.TestCase):
         self.assertNotIn("\n", raw)
         self.assertEqual(json.loads(raw), payload)
 
+    def test_serialize_message_escapes_unpaired_surrogates_for_utf8(self) -> None:
+        payload = make_result("\ud800", {"text": "bad\udfff"})
+
+        raw = serialize_message(payload)
+
+        encoded = raw.encode("utf-8")
+        self.assertNotIn("\n", raw)
+        self.assertEqual(json.loads(encoded.decode("utf-8")), payload)
+
     def test_serialize_message_rejects_non_finite_floats(self) -> None:
         cases = [float("nan"), float("inf"), float("-inf")]
 
