@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 import contextlib
 import logging
-import os
 import sys
 import time
 from typing import Any, TypeVar, overload
@@ -27,6 +26,7 @@ from .tools import Tool, ToolRegistry
 from .transport import StdioTransport, Transport
 
 logger = logging.getLogger(__name__)
+_DEFAULT_LOGGER = logger
 
 SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = (
     "2025-11-25",
@@ -36,58 +36,6 @@ SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = (
 DEFAULT_PROTOCOL_VERSION: str = SUPPORTED_PROTOCOL_VERSIONS[0]
 
 F = TypeVar("F", bound=Callable[..., Any])
-
-
-@contextlib.contextmanager
-def _session_logging(
-    target_logger: logging.Logger,
-    *,
-    log_level: int | str | None = None,
-    log_file: str | os.PathLike[str] | None = None,
-) -> Iterator[None]:
-    level = (
-        log_level
-        if log_level is not None
-        else (os.environ.get("SIMPLEMCP_LOG_LEVEL", "").strip() or None)
-    )
-    path = (
-        log_file
-        if log_file is not None
-        else (os.environ.get("SIMPLEMCP_LOG_FILE", "").strip() or None)
-    )
-    if level is None and path is None:
-        yield
-        return
-
-    if isinstance(level, bool):
-        raise ValueError(f"Invalid log level: {level!r}")
-    resolved = (
-        level.strip().upper()
-        if isinstance(level, str)
-        else (level if level is not None else logging.INFO)
-    )
-
-    probe = logging.NullHandler()
-    probe.setLevel(resolved)
-
-    handler: logging.Handler = (
-        logging.FileHandler(path, encoding="utf-8", errors="replace")
-        if path is not None
-        else logging.StreamHandler(sys.stderr)
-    )
-    handler.setLevel(probe.level)
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s"))
-
-    prev_level = target_logger.level
-    target_logger.setLevel(min(prev_level, handler.level) if prev_level else handler.level)
-    target_logger.addHandler(handler)
-    try:
-        yield
-    finally:
-        target_logger.removeHandler(handler)
-        target_logger.setLevel(prev_level)
-        if path is not None:
-            handler.close()
 
 
 class SimpleMCP:
@@ -104,7 +52,7 @@ class SimpleMCP:
         self.name = name
         self.version = version
         self.instructions = instructions
-        self._logger = logger if logger is not None else globals()["logger"]
+        self._logger = logger if logger is not None else _DEFAULT_LOGGER
         self._tools = ToolRegistry()
         self._initialized = False
         self._client_initialized = False
@@ -293,8 +241,6 @@ class SimpleMCP:
         *,
         transport: Transport | None = None,
         redirect_stdout: bool = True,
-        log_level: int | str | None = None,
-        log_file: str | os.PathLike[str] | None = None,
     ) -> None:
         """Run the synchronous MCP server loop over stdio (or a custom transport)."""
         self._reset_session()
@@ -312,17 +258,11 @@ class SimpleMCP:
             finally:
                 self._logger.info("Stopping SimpleMCP server '%s'", self.name)
 
-        session_logger = (
-            logging.getLogger("simplemcp")
-            if self._logger is logger
-            else self._logger
-        )
         try:
-            with _session_logging(session_logger, log_level=log_level, log_file=log_file):
-                if redirect_stdout:
-                    with contextlib.redirect_stdout(sys.stderr):
-                        _serve()
-                else:
+            if redirect_stdout:
+                with contextlib.redirect_stdout(sys.stderr):
                     _serve()
+            else:
+                _serve()
         finally:
             self._reset_session()

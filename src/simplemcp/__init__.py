@@ -1,6 +1,7 @@
 """SimpleMCP: zero-dependency synchronous MCP server over stdio."""
 
 import logging
+import os
 
 from .exceptions import (
     JSONRPCError,
@@ -17,7 +18,13 @@ from .server import (
 from .tools import Tool
 from .transport import StdioTransport, Transport
 
-logging.getLogger(__name__).addHandler(logging.NullHandler())
+_logger = logging.getLogger(__name__)
+_logger.addHandler(logging.NullHandler())
+if _log_file := os.environ.get("SIMPLEMCP_LOG_FILE", "").strip():
+    _logger.setLevel(os.environ.get("SIMPLEMCP_LOG_LEVEL", "").strip().upper() or "INFO")
+    _handler = logging.FileHandler(_log_file, encoding="utf-8", errors="replace")
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s"))
+    _logger.addHandler(_handler)
 
 __version__ = "0.1.0"
 
