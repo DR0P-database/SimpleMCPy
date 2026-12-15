@@ -50,7 +50,7 @@ if __name__ == "__main__":
 - **Синхронный `stdio`-транспорт** (newline-delimited JSON-RPC 2.0) с защитой `stdout` (перенаправление `print()` в `stderr` по умолчанию).
 - **Автогенерация JSON Schema** из аннотаций типов Python: примитивы, `list`/`set`/`tuple`/`dict`, `Optional`/`Union`, `Literal`, `Enum`/`StrEnum`/`IntEnum`, `TypedDict`, `dataclass`, `Annotated`, плюс описания параметров из `Annotated` и Google-style docstring (`Args:`).
 - **Минимальная неглубокая валидация и каст аргументов** верхнего уровня с разделением ошибок протокола (`-32602`) и ошибок выполнения инструмента (`isError: true`).
-- **Согласование версии MCP** (`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`), `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
+- **Согласование версии MCP** (`2025-11-25`, `2025-06-18`, `2024-11-05`), `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
 
 ## Проверка и тесты
 
