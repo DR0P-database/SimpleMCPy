@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 import simplemcp
-from simplemcp import LOGGER_NAME, SimpleMCP, StdioTransport, ToolError, get_logger
+from simplemcp import SimpleMCP, StdioTransport, ToolError
 
 
 def _make_server(logger: logging.Logger | None = None) -> SimpleMCP:
@@ -56,15 +56,16 @@ def _run_session(
 
 
 class TestLogging(unittest.TestCase):
-    def test_package_logger_attaches_null_handler_by_default(self) -> None:
-        logger = logging.getLogger(LOGGER_NAME)
+    def test_package_logger_attaches_null_handler_and_server_uses_child_logger(self) -> None:
+        pkg_logger = logging.getLogger("simplemcp")
+        mcp = _make_server()
 
-        has_null = any(isinstance(h, logging.NullHandler) for h in logger.handlers)
+        has_null = any(isinstance(h, logging.NullHandler) for h in pkg_logger.handlers)
 
-        self.assertEqual(LOGGER_NAME, "simplemcp")
-        self.assertIs(get_logger(), logger)
         self.assertTrue(has_null)
-        self.assertTrue(hasattr(simplemcp, "get_logger"))
+        self.assertEqual(mcp._logger.name, "simplemcp.server")
+        self.assertIs(mcp._logger.parent, pkg_logger)
+        self.assertFalse(hasattr(simplemcp, "get_logger"))
 
     def test_run_with_log_file_writes_lifecycle_debug_and_cleans_up(self) -> None:
         custom_logger = logging.getLogger("simplemcp.test.file")
@@ -96,7 +97,7 @@ class TestLogging(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             log_path = Path(tmpdir) / "server.log"
 
-            responses, _ = _run_session(mcp, messages, log_level="DEBUG", log_file=log_path)
+            responses, _ = _run_session(mcp, messages, log_level="debug", log_file=log_path)
             log_text = log_path.read_text(encoding="utf-8")
 
         self.assertEqual(len(responses), 3)
@@ -174,37 +175,19 @@ class TestLogging(unittest.TestCase):
         self.assertIn("Starting SimpleMCP server", arg_text)
         self.assertNotIn("<< ", arg_text)
 
-    def test_invalid_explicit_log_level_raises_value_error(self) -> None:
+    def test_invalid_log_level_raises_value_error_without_creating_log_file(self) -> None:
         custom_logger = logging.getLogger("simplemcp.test.invalid")
         mcp = _make_server(logger=custom_logger)
 
-        for bad_level in ("VERBOSE", True):
-            with self.subTest(bad_level=bad_level):
-                with self.assertRaises(ValueError):
-                    _run_session(mcp, [], log_level=bad_level)
-
-    def test_invalid_env_log_level_falls_back_to_info(self) -> None:
-        custom_logger = logging.getLogger("simplemcp.test.invalid_env")
-        mcp = _make_server(logger=custom_logger)
-        messages: list[dict[str, object] | str] = [
-            {"jsonrpc": "2.0", "id": 1, "method": "ping"},
-        ]
-
         with tempfile.TemporaryDirectory() as tmpdir:
-            log_path = Path(tmpdir) / "fallback.log"
-            env = {
-                "SIMPLEMCP_LOG_LEVEL": "NOT_A_LEVEL",
-                "SIMPLEMCP_LOG_FILE": str(log_path),
-            }
+            log_path = Path(tmpdir) / "never_created.log"
 
-            with mock.patch.dict(os.environ, env, clear=False):
-                responses, _ = _run_session(mcp, messages)
+            for bad_level in ("VERBOSE", True):
+                with self.subTest(bad_level=bad_level):
+                    with self.assertRaises(ValueError):
+                        _run_session(mcp, [], log_level=bad_level, log_file=log_path)
 
-            log_text = log_path.read_text(encoding="utf-8")
-
-        self.assertEqual(responses[0]["result"], {})
-        self.assertIn("falling back to INFO", log_text)
-        self.assertIn("Starting SimpleMCP server", log_text)
+            self.assertFalse(log_path.exists())
 
     def test_debug_file_logging_survives_unpaired_surrogates(self) -> None:
         custom_logger = logging.getLogger("simplemcp.test.surrogate")
@@ -222,17 +205,18 @@ class TestLogging(unittest.TestCase):
         self.assertEqual(responses[0]["result"], {})
         self.assertIn("<< ", log_text)
 
-    def test_standard_assert_logs_captures_server_events_without_run_flags(self) -> None:
+    def test_child_logger_propagates_to_parent_and_root_without_interfering(self) -> None:
         mcp = _make_server()
         messages: list[dict[str, object] | str] = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": "bad"}},
             {"jsonrpc": "2.0", "id": 2, "method": "unknown/method"},
         ]
 
-        with self.assertLogs(LOGGER_NAME, level="INFO") as captured:
+        with self.assertLogs("simplemcp", level="INFO") as captured:
             _run_session(mcp, messages)
 
         joined = "\n".join(captured.output)
+        self.assertIn("simplemcp.server", joined)
         self.assertIn("Initialized session:", joined)
         self.assertIn("client=unknown", joined)
         self.assertIn("Protocol error -32601", joined)
